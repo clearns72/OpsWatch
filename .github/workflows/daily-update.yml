@@ -1,0 +1,43 @@
+name: Daily update
+
+on:
+  schedule:
+    - cron: '43 4 * * *'        # every day at 04:43 UTC (23:43 New York, 05:43 Paris)
+  push:
+    branches: [main, master]
+    paths: ['decisions.txt']    # your reviewed decisions reach readers within minutes
+  workflow_dispatch:            # "Run workflow" button for an update on demand
+
+permissions:
+  contents: write               # may only change files in this repository
+
+concurrency:
+  group: daily-update
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Install headless browser
+        run: |
+          npm install --no-save playwright@1
+          npx playwright install --with-deps chromium
+      - name: Run the daily update
+        env:
+          STATICRYPT_PASSWORD: ${{ secrets.STATICRYPT_PASSWORD }}
+        run: node .github/scripts/daily-update.js
+      - name: Save update.txt
+        run: |
+          git config user.name "Daily update"
+          git config user.email "actions@users.noreply.github.com"
+          git add update.txt
+          git diff --cached --quiet && echo "No change" && exit 0
+          git commit -m "Daily update $(date -u +'%d %b %Y %H:%M UTC')"
+          git pull --rebase
+          git push
