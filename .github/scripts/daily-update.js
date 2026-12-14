@@ -4,6 +4,7 @@
    decisions from decisions.txt, and writes the locked update.txt that every reader loads. It never changes index.html. */
 const http = require('http'), fs = require('fs'), path = require('path');
 const { chromium } = require('playwright');
+const ai = require('./ai-classify.js');   // V9.8: files headlines by area with GitHub's free AI
 const ROOT = process.env.SITE_DIR || process.cwd();
 const PAGE = process.env.PAGE_FILE || 'index.html';
 const PASS = process.env.STATICRYPT_PASSWORD || '';
@@ -79,6 +80,20 @@ async function unlock(page, url) {
   log('dashboard open; reading feeds');
   await page.waitForFunction(() => window.__scanDone === true, null, { timeout: SCAN_TIMEOUT }).catch(() => log('scan timed out; publishing what loaded'));
   await page.waitForTimeout(5000);
+  /* V9.8: AI filing. Any failure here only means the dashboard uses its keyword rules for the stories not filed. */
+  try {
+    if ((MOCK || process.env.OFFLINE_TEST) && !process.env.AI_TOKEN) log('AI: skipped in test mode');
+    else {
+      const queue = await page.evaluate(() => typeof opswatchAiQueue === 'function' ? opswatchAiQueue(6000) : null);
+      if (!queue) log('AI: this dashboard version has no AI filing; upload V9.8 or later');
+      else {
+        log('AI: headlines to file:', queue.length, 'model:', ai.MODEL);
+        const r = await ai.classifyAll(queue, log);
+        log('AI: filed', r.done, 'of', queue.length, 'in', r.requests, 'requests', r.stopped ? '(' + r.stopped + ')' : '');
+        if (r.done) log('AI: applied', JSON.stringify(await page.evaluate(m => opswatchAiApply(m), r.map)));
+      }
+    }
+  } catch (e) { log('AI step failed; using keyword rules only:', e.message); }
   const out = await page.evaluate(() => opswatchFinish());
   log('requests ok/failed:', ok, fail, 'summary:', JSON.stringify(out.summary));
   if (!process.env.OFFLINE_TEST && !MOCK && out.summary.feedsLive < 10) throw new Error('Too few feeds loaded (' + out.summary.feedsLive + '); keeping the previous update.');
