@@ -10,6 +10,7 @@ on:
 
 permissions:
   contents: write               # may only change files in this repository
+  models: read                  # V9.8: lets the update use GitHub's free AI to file stories by area (no key, no cost)
 
 concurrency:
   group: daily-update
@@ -18,7 +19,7 @@ concurrency:
 jobs:
   update:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45            # V9.8: room for the AI step
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -31,6 +32,7 @@ jobs:
       - name: Run the daily update
         env:
           STATICRYPT_PASSWORD: ${{ secrets.STATICRYPT_PASSWORD }}
+          GITHUB_TOKEN: ${{ github.token }}
         run: node .github/scripts/daily-update.js
       - name: Save update.txt
         run: |
