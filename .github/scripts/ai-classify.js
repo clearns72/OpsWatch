@@ -2,7 +2,9 @@
    Uses the workflow's own token (permission "models: read"), so no key or payment is needed.
    It never decides warning levels: those still come from the dashboard's warning-sign rules.
    To move off GitHub later, point AI_ENDPOINT, AI_MODEL and AI_TOKEN at another service with the same request format. */
-const ENDPOINT = process.env.AI_ENDPOINT || 'https://models.github.ai/inference/chat/completions';
+/* GitHub Models (models.github.ai) was retired on 30 July 2026, so there is no default service any more.
+   The dashboard files stories with its built-in classifier. This step runs only if AI_ENDPOINT is set. */
+const ENDPOINT = process.env.AI_ENDPOINT || '';
 const MODEL = process.env.AI_MODEL || 'openai/gpt-4.1-mini';
 const TOKEN = process.env.AI_TOKEN || process.env.GITHUB_TOKEN || '';
 const PER_BATCH = Number(process.env.AI_BATCH || 40);
@@ -49,7 +51,7 @@ async function callOnce(titles) {
   });
   const body = await res.text();
   if (!res.ok) { const e = new Error('HTTP ' + res.status + ' ' + body.slice(0, 200)); e.status = res.status; e.retryAfter = Number(res.headers.get('retry-after') || 0); throw e; }
-  const msg = JSON.parse(body).choices[0].message.content;
+  let msg; try { msg = JSON.parse(body).choices[0].message.content; } catch (e) { const er = new Error('the AI service did not answer in the expected format'); er.fatal = true; throw er; }
   const parsed = JSON.parse(msg.replace(/^```(?:json)?\s*|\s*```$/g, ''));
   const out = titles.map(() => null);
   (parsed.r || []).forEach(x => { const i = Number(x.i); if (i >= 0 && i < titles.length && Array.isArray(x.a)) out[i] = [...new Set(x.a.map(String).map(s => s.trim().toUpperCase()).filter(s => VALID.has(s)))].slice(0, 3); });
@@ -59,7 +61,8 @@ async function callOnce(titles) {
 /* returns { map: {title: [areas]}, done, requests, stopped } ; headlines it could not file are left out (the dashboard then uses its rules) */
 async function classifyAll(titles, log = console.log) {
   const map = {}; let requests = 0, stopped = '';
-  if (!TOKEN) return { map, done: 0, requests, stopped: 'no token (add "models: read" to the workflow permissions)' };
+  if (!ENDPOINT) return { map, done: 0, requests, stopped: 'no AI service set; the dashboard files stories with its built-in classifier' };
+  if (!TOKEN) return { map, done: 0, requests, stopped: 'no token for the AI service' };
   for (let i = 0; i < titles.length; i += PER_BATCH) {
     if (requests >= MAX_REQUESTS) { stopped = 'daily request budget reached'; break; }
     const batch = titles.slice(i, i + PER_BATCH);
@@ -72,6 +75,7 @@ async function classifyAll(titles, log = console.log) {
           if (wait > 10 * 60 * 1000 || /day|daily/i.test(e.message)) { stopped = 'free daily limit reached'; break; }
           log('AI rate limit, waiting', Math.round(wait / 1000), 's'); await sleep(wait);
         } else if (e.status === 401 || e.status === 403) { stopped = 'not allowed: ' + e.message; break; }
+        else if (e.fatal) { stopped = e.message; break; }
         else { log('AI request failed:', e.message.slice(0, 160)); await sleep(5000 * (attempt + 1)); }
       }
     }
